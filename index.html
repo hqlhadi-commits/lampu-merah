@@ -168,6 +168,8 @@ body.ph-count #lamp .a{background:var(--amb);box-shadow:0 0 30px var(--amb)}
      <div class="seg" data-k="music"><button data-v="1">Hidup</button><button data-v="0">Tutup</button></div>
      <label>Suara sebutan</label>
      <div class="seg" data-k="voice"><button data-v="1">Hidup</button><button data-v="0">Tutup</button></div>
+     <label>Kesan manusia sahaja</label>
+     <div class="seg" data-k="human"><button data-v="1">Hidup</button><button data-v="0">Tutup</button></div>
      <label>Tangkap gerak perlahan</label>
      <div class="seg" data-k="slow"><button data-v="1">Hidup</button><button data-v="0">Tutup</button></div>
      <label>Tunjuk kawasan bergerak</label>
@@ -184,6 +186,7 @@ body.ph-count #lamp .a{background:var(--amb);box-shadow:0 0 30px var(--amb)}
   <span class="chip">Pusingan <span id="rnd">0</span></span>
   <span class="chip" id="outChip">Tertangkap 0</span>
   <span class="chip" id="spdChip">Laju x1.00</span>
+  <span class="chip" id="pplChip"></span>
   <span class="sp"></span>
   <button id="bPause">Jeda</button>
   <button id="bFlip">Kamera</button>
@@ -253,7 +256,7 @@ const body=document.body;
 const rand=(a,b)=>a+Math.random()*(b-a);
 
 /* ---------- settings ---------- */
-const DEF={song:'',cam:'environment',sens:6,green:'m',red:'m',grace:0.6,music:'1',voice:'1',slow:'1',show:'1'};
+const DEF={song:'',cam:'environment',sens:6,green:'m',red:'m',grace:0.6,music:'1',voice:'1',slow:'1',show:'1',human:'1'};
 let S={...DEF};
 try{Object.assign(S,JSON.parse(localStorage.getItem('lmlh-set')||'{}'))}catch(e){}
 const save=()=>{try{localStorage.setItem('lmlh-set',JSON.stringify(S))}catch(e){}};
@@ -482,6 +485,9 @@ const Demo={cv:document.createElement('canvas'),ctx:null,W:640,H:360,people:[],t
     c.strokeStyle='rgba(60,30,10,.25)';c.lineWidth=2;for(let i=0;i<9;i++){const y=H*.5+H*.5*Math.pow(i/9,1.6);c.beginPath();c.moveTo(0,y);c.lineTo(W,y);c.stroke()}
     c.fillStyle='#fff';c.fillRect(0,H*.52,W,4);c.fillStyle='#ffd23f';c.fillRect(0,H*.9,W,7);
     c.fillStyle='rgba(0,0,0,.55)';c.font='700 13px "Baloo 2",sans-serif';c.fillText('MULA',8,H*.52-6);c.fillText('PENAMAT',8,H*.9-6);
+    // a wall fan that keeps spinning: it is not a person, so it must never be caught
+    c.save();c.translate(W*.86,H*.2);c.fillStyle='#555';c.beginPath();c.arc(0,0,6,0,7);c.fill();c.rotate(this.t*9);c.fillStyle='#e8e8e8';
+    for(let k=0;k<3;k++){c.rotate(Math.PI*2/3);c.beginPath();c.ellipse(0,-20,8,20,0,0,7);c.fill()}c.restore();
     const ps=[...this.people].sort((a,b)=>a.d-b.d);
     for(const p of ps)this.person(p);
   },
@@ -499,8 +505,63 @@ const Demo={cv:document.createElement('canvas'),ctx:null,W:640,H:360,people:[],t
     c.fillStyle='#2b2b35';c.beginPath();c.arc(0,-97,13,Math.PI,0);c.fill();
     c.restore();
   },
+  personBoxes(){return this.people.map(p=>{const q=this.pos(p);return[(q.x-30*q.s)/this.W,(q.y-110*q.s)/this.H,(q.x+30*q.s)/this.W,(q.y+4*q.s)/this.H]})},
   markOut(boxes){for(const p of this.people){if(p.out)continue;const q=this.pos(p),x0=(q.x-18*q.s)/this.W,x1=(q.x+18*q.s)/this.W,y0=(q.y-105*q.s)/this.H,y1=q.y/this.H;if(boxes.some(b=>Math.min(x1,b[2])-Math.max(x0,b[0])>(x1-x0)*.3&&Math.min(y1,b[3])-Math.max(y0,b[1])>0))p.out=true}}
 };
+
+/* ---------- person detector (only people count) ---------- */
+const P={det:null,state:'off',hist:[],latest:[],last:0,
+  async load(){
+    if(this.state==='ready'||this.state==='loading')return;
+    if(typeof window.LMLH_PERSONS==='function'){this.state='ready';return}
+    this.state='loading';pplNote();
+    try{
+      const TV='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21';
+      const mod=await import(TV+'/vision_bundle.mjs'),files=await mod.FilesetResolver.forVisionTasks(TV+'/wasm');
+      const opts=d=>({baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite',delegate:d},runningMode:'VIDEO',scoreThreshold:.22,maxResults:40,categoryAllowlist:['person']});
+      try{this.det=await mod.ObjectDetector.createFromOptions(files,opts('GPU'))}catch(e){this.det=await mod.ObjectDetector.createFromOptions(files,opts('CPU'))}
+      this.state='ready';
+    }catch(e){this.state='fail'}
+    pplNote();
+  },
+  // detects people a few times a second; keeps boxes for 2.5 s so a missed frame does not hide anyone
+  run(el,w,h,now){
+    if(this.state!=='ready'||now-this.last<230)return;this.last=now;let list=[];
+    try{
+      if(typeof window.LMLH_PERSONS==='function')list=window.LMLH_PERSONS();
+      else{const r=this.det.detectForVideo(el,now);for(const d of r.detections||[]){const b=d.boundingBox;if(b)list.push([b.originX/w,b.originY/h,(b.originX+b.width)/w,(b.originY+b.height)/h])}}
+    }catch(e){return}
+    this.latest=list;for(const b of list)this.hist.push({t:now,b});this.hist=this.hist.filter(x=>now-x.t<2500);
+  },
+  reset(){this.hist=[];this.latest=[];this.last=0}
+};
+const humanOnly=()=>S.human==='1'&&(mode==='demo'||P.state==='ready');
+function personList(now){return mode==='demo'?Demo.personBoxes():P.hist.map(x=>x.b)}
+function personMask(){
+  const {cols,rows}=Det,m=new Uint8Array(cols*rows);if(!humanOnly())return m.fill(1);
+  for(const b of personList(performance.now())){const ex=(b[2]-b[0])*.12,ey=(b[3]-b[1])*.06;
+    const c0=Math.max(0,Math.floor((b[0]-ex)*cols)),c1=Math.min(cols-1,Math.floor((b[2]+ex)*cols)),r0=Math.max(0,Math.floor((b[1]-ey)*rows)),r1=Math.min(rows-1,Math.floor((b[3]+ey)*rows));
+    for(let y=r0;y<=r1;y++)for(let x=c0;x<=c1;x++)m[y*cols+x]=1}
+  return m;
+}
+// swap a catch's motion boxes for the boxes of the people they fall on
+function toPeople(boxes){
+  if(!humanOnly())return boxes;
+  const iou=(a,b)=>{const iw=Math.min(a[2],b[2])-Math.max(a[0],b[0]),ih=Math.min(a[3],b[3])-Math.max(a[1],b[1]);if(iw<=0||ih<=0)return 0;const i=iw*ih;return i/((a[2]-a[0])*(a[3]-a[1])+(b[2]-b[0])*(b[3]-b[1])-i)};
+  const cover=(b,q)=>{const iw=Math.min(b[2],q[2])-Math.max(b[0],q[0]),ih=Math.min(b[3],q[3])-Math.max(b[1],q[1]);return iw<=0||ih<=0?0:iw*ih/Math.min((b[2]-b[0])*(b[3]-b[1]),(q[2]-q[0])*(q[3]-q[1]))};
+  const best=(b,list)=>{let bq=null,bv=0;for(const q of list){const v=cover(b,q);if(v>bv){bv=v;bq=q}}return bq};
+  const now=mode==='demo'?Demo.personBoxes():P.latest,old=mode==='demo'?[]:P.hist.map(x=>x.b),out=[];
+  for(const b of boxes){const nb=best(b,now)||best(b,old)||b;if(!out.some(o=>iou(o,nb)>.6))out.push(nb.slice())}
+  return out;
+}
+function pplNote(){
+  const c=$('#pplChip');if(!c)return;
+  if(S.human!=='1'){c.textContent='';c.style.display='none';return}c.style.display='';
+  if(mode==='demo'){c.textContent='Manusia sahaja';return}
+  c.textContent=P.state==='ready'?'Orang dikesan: '+P.latest.length:P.state==='loading'?'Memuat pengesan manusia…':P.state==='fail'?'Pengesan manusia gagal':'';
+  if(G.phase==='aim')$('#bGo').disabled=P.state==='loading';
+  if(P.state==='fail'&&G.phase==='aim')hint('Pengesan manusia tidak dapat dimuat, jadi semua pergerakan akan dikira. Semak sambungan internet, kemudian keluar dan masuk semula.');
+}
 
 /* ---------- camera ---------- */
 const vid=$('#vid');let stream=null,src=null,mode='cam',camErr='';
@@ -548,9 +609,10 @@ async function enterGame(m){
   }else{
     stopCam();Demo.reset();src={el:Demo.cv,w:Demo.W,h:Demo.H,mirror:false};Det.setup(src.w,src.h);
   }
+  if(m==='cam'&&S.human==='1')P.load();P.reset();
   $('#bFlip').style.display=m==='cam'?'':'none';
   $('#bFull').style.display=document.documentElement.requestFullscreen?'':'none';
-  show('game');keepAwake();restart();
+  show('game');keepAwake();restart();pplNote();
 }
 function restart(){
   A.stopMusic();A.tension(false);G.round=0;G.outN=0;G.events=[];G.paused=false;$('#bPause').textContent='Jeda';
@@ -601,12 +663,12 @@ function watch(r){
   if(tPh<G.grace)return;
   if(!Det.ref){Det.takeRef();return}
   if(r.frac>.4||r.rfrac>.45){Det.streak.fill(0);Det.rstreak.fill(0);if(r.rfrac>.45)Det.takeRef();warn('Kamera bergegar atau cahaya berubah, tidak dikira');return}
-  const {cols,rows,act,ract,streak,rstreak,caught}=Det,M=cols*rows,cand=new Uint8Array(M),slow=S.slow==='1';
+  const {cols,rows,act,ract,streak,rstreak,caught}=Det,M=cols*rows,cand=new Uint8Array(M),slow=S.slow==='1',pm=personMask();
   for(let i=0;i<M;i++){
     if(caught[i])continue;
     streak[i]=act[i]?Math.min(255,streak[i]+1):0;
     rstreak[i]=slow&&ract[i]?Math.min(255,rstreak[i]+1):0;
-    if(streak[i]>=2||rstreak[i]>=3)cand[i]=1;
+    if((streak[i]>=2||rstreak[i]>=3)&&pm[i])cand[i]=1;
   }
   const owner=Det.owner;let any=false;
   for(const cs of comps(cand,cols,rows)){
@@ -620,7 +682,7 @@ function watch(r){
     ev.cells.push(...cs);ev.dirty=true;any=true;
   }
   if(!any)return;
-  for(const ev of G.events)if(ev.dirty){ev.dirty=false;const m=new Uint8Array(M);for(const j of ev.cells)m[j]=1;ev.boxes=mergeBoxes(comps(m,cols,rows).map(cs=>cellBox(cs,cols,rows)),1.2/cols,2.2/rows)}
+  for(const ev of G.events)if(ev.dirty){ev.dirty=false;const m=new Uint8Array(M);for(const j of ev.cells)m[j]=1;ev.boxes=toPeople(mergeBoxes(comps(m,cols,rows).map(cs=>cellBox(cs,cols,rows)),1.2/cols,2.2/rows))}
   if(now-G.lastCatch>350){A.hit();stamp();shake();G.lastCatch=now}
   $('#outChip').textContent='Tertangkap '+(G.outN+G.events.reduce((a,e)=>a+e.boxes.length,0));
 }
@@ -648,8 +710,10 @@ function drawLive(now){
   if(S.show==='1'&&cols&&Det.hasPrev){
     lc.fillStyle=G.phase==='red'?'rgba(255,194,26,.35)':'rgba(255,255,255,.22)';
     const cw=r.w/cols,ch=r.h/rows;
-    for(let i=0;i<cols*rows;i++)if(Det.act[i]){let x=i%cols;if(src.mirror)x=cols-1-x;lc.fillRect(r.x+x*cw,r.y+((i/cols)|0)*ch,cw,ch)}
+    const pm=personMask();
+    for(let i=0;i<cols*rows;i++)if(Det.act[i]&&pm[i]){let x=i%cols;if(src.mirror)x=cols-1-x;lc.fillRect(r.x+x*cw,r.y+((i/cols)|0)*ch,cw,ch)}
   }
+  if(humanOnly()&&(G.phase==='aim'||G.phase==='green'||G.phase==='count')){lc.strokeStyle='rgba(69,255,138,.8)';lc.lineWidth=2*dpr;lc.setLineDash([6*dpr,5*dpr]);for(const b of (mode==='demo'?Demo.personBoxes():P.latest)){const q=bRect(b,r,src.mirror);lc.strokeRect(q.x,q.y,q.w,q.h)}lc.setLineDash([])}
   if(G.phase==='aim'){lc.strokeStyle='rgba(255,255,255,.35)';lc.lineWidth=dpr;lc.beginPath();for(let k=1;k<3;k++){lc.moveTo(r.x+r.w*k/3,r.y);lc.lineTo(r.x+r.w*k/3,r.y+r.h);lc.moveTo(r.x,r.y+r.h*k/3);lc.lineTo(r.x+r.w,r.y+r.h*k/3)}lc.stroke()}
   if(G.phase==='red'||G.phase==='review'){let k=1;for(const e of G.events){drawBoxes(lc,e.boxes,r,src.mirror,3*dpr,k);k+=e.boxes.length}}
   if(G.phase==='red'&&(now-G.t0)/1000>=G.grace){const y=r.y+((now/1400)%1)*r.h,gr=lc.createLinearGradient(0,y-40*dpr,0,y);gr.addColorStop(0,'rgba(255,43,54,0)');gr.addColorStop(1,'rgba(255,43,54,.45)');lc.fillStyle=gr;lc.fillRect(r.x,y-40*dpr,r.w,40*dpr);lc.fillStyle='rgba(255,90,90,.9)';lc.fillRect(r.x,y-2*dpr,r.w,2*dpr)}
@@ -697,6 +761,7 @@ function loop(now){
   if(src&&mode==='cam'&&vid.videoWidth&&(vid.videoWidth!==src.w||vid.videoHeight!==src.h)){src.w=vid.videoWidth;src.h=vid.videoHeight;Det.setup(src.w,src.h)}
   if(src&&now-G.lastDet>=45&&(mode==='demo'||vid.readyState>=2)){
     G.lastDet=now;Det.grab(src.el);const r=Det.analyze();
+    if(mode==='cam'&&S.human==='1'){const n0=P.latest.length;P.run(src.el,src.w,src.h,now);if(P.latest.length!==n0||G.phase==='aim')pplNote()}
     if(r){G.level=G.level*.6+Math.min(1,r.frac/.12)*.4;$('#meter i').style.width=(G.level*100).toFixed(0)+'%'}
     if(G.phase==='red'&&!G.paused)watch(r);
   }
