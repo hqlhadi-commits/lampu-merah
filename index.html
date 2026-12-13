@@ -113,6 +113,11 @@ body.ph-count #lamp .a{background:var(--amb);box-shadow:0 0 30px var(--amb)}
 .ov.on{display:flex}
 .box{background:#22070b;border:3px solid var(--red);border-radius:26px;padding:16px;width:100%;max-width:1100px;max-height:100%;display:flex;flex-direction:column;gap:10px;overflow:auto}
 #rvGrid{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+#faces{display:none;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px;max-height:62vh;overflow-y:auto}
+#faces figure{margin:0;position:relative;border-radius:18px;overflow:hidden;border:4px solid #ff2b36;background:#000;box-shadow:0 6px 24px rgba(255,43,54,.35)}
+#faces canvas{display:block;width:100%;aspect-ratio:1}
+#faces figcaption{position:absolute;left:6px;top:4px;background:#ff2b36;color:#fff;font-weight:800;border-radius:10px;padding:0 9px;font-size:20px}
+#review.faces #rvImg{display:none}#review.faces #faces{display:grid}
 @media (orientation:landscape) and (min-width:560px){#rvGrid{grid-template-columns:minmax(0,1.7fr) minmax(0,1fr)}}
 #rvImg{width:100%;aspect-ratio:16/9;background:#000;border-radius:16px;display:block}
 #thumbs{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}
@@ -168,7 +173,7 @@ body.ph-count #lamp .a{background:var(--amb);box-shadow:0 0 30px var(--amb)}
      <div class="seg" data-k="music"><button data-v="1">Hidup</button><button data-v="0">Tutup</button></div>
      <label>Suara sebutan</label>
      <div class="seg" data-k="voice"><button data-v="1">Hidup</button><button data-v="0">Tutup</button></div>
-     <label>Kesan manusia sahaja</label>
+     <label>Kira gerak badan sahaja (bukan muka)</label>
      <div class="seg" data-k="human"><button data-v="1">Hidup</button><button data-v="0">Tutup</button></div>
      <label>Tangkap gerak perlahan</label>
      <div class="seg" data-k="slow"><button data-v="1">Hidup</button><button data-v="0">Tutup</button></div>
@@ -220,6 +225,7 @@ body.ph-count #lamp .a{background:var(--amb);box-shadow:0 0 30px var(--amb)}
   <h2 id="rvTitle">Tertangkap bergerak!</h2>
   <div id="rvGrid">
    <canvas id="rvImg"></canvas>
+   <div id="faces"></div>
    <div>
     <p id="rvText"></p>
     <div id="thumbs"></div>
@@ -384,7 +390,7 @@ const A={ctx:null,master:null,mus:null,timer:null,nextT:0,step:0,voice:null,
 if(window.speechSynthesis)speechSynthesis.addEventListener?.('voiceschanged',()=>{A.voice=null});
 
 /* ---------- motion detector ---------- */
-const Det={cv:document.createElement('canvas'),ctx:null,W:256,H:0,C:6,cols:0,rows:0,cur:null,prev:null,tmp:null,ref:null,act:null,ract:null,streak:null,rstreak:null,caught:null,hasPrev:false,srcW:0,srcH:0,
+const Det={cv:document.createElement('canvas'),ctx:null,W:256,H:0,C:4,cols:0,rows:0,cur:null,prev:null,tmp:null,ref:null,act:null,ract:null,streak:null,rstreak:null,caught:null,hasPrev:false,srcW:0,srcH:0,
   setup(w,h){
     this.srcW=w;this.srcH=h;const C=this.C;
     this.W=256;this.H=Math.max(C*6,Math.round(256*h/w/C)*C);
@@ -406,21 +412,33 @@ const Det={cv:document.createElement('canvas'),ctx:null,W:256,H:0,C:6,cols:0,row
     for(let y=0;y<H;y++){const u=(y?y-1:y)*W,o=y*W,v=(y<H-1?y+1:y)*W;for(let x=0;x<W;x++)t[o+x]=(c[u+x]+c[o+x]+c[v+x])/3}
     this.tmp=c;this.cur=t;
   },
-  thr(){const k=(S.sens-1)/9;return{T:30-18*k,F:.28-.16*k,minBlob:k<.45?2:1,Tr:(30-18*k)*1.5,Fr:.5-.15*k}},
+  thr(){const k=(S.sens-1)/9,h=humanOnly()?1:0;return{T:30-18*k+3*h,F:.28-.16*k+.04*h,minBlob:k<.45||h?2:1,Tr:(30-18*k+3*h)*1.5,Fr:.5-.15*k+.05*h,st:2,rst:3+h}},
   // compares the new frame with the previous one (and with the reference frame if set)
   analyze(){
     const {W,C,cols,rows,cur,prev,ref}=this,n=C*C,th=this.thr();
     if(!this.hasPrev){this.prev.set(cur);this.hasPrev=true;return null}
     let sum=0;for(let i=0;i<cur.length;i+=7)sum+=Math.abs(cur[i]-prev[i]);
     if(sum/(cur.length/7)<.02)return null; // same camera frame twice
-    let aN=0,rN=0;
+    let aN=0,rN=0;const H=this.H;
+    // a hand-held phone shakes and the light flickers: line the frames up first, then compare
+    const sp=this.align(cur,prev),sr=ref?this.align(cur,ref):null;
+    // a pixel only counts as changed if it differs from every pixel around it in the older frame, so a tiny shift or blur is not movement
+    const ch=(o,x,y,a,s,T)=>{const v=o-s.o;for(let dy=-1;dy<=1;dy++){const yy=Math.min(H-1,Math.max(0,y+s.dy+dy))*W;for(let dx=-1;dx<=1;dx++){const xx=Math.min(W-1,Math.max(0,x+s.dx+dx));if(Math.abs(v-a[yy+xx])<=T)return false}}return true};
     for(let cy=0;cy<rows;cy++)for(let cx=0;cx<cols;cx++){
       let k=0,kr=0;const x0=cx*C,y0=cy*C;
-      for(let y=y0;y<y0+C;y++){const o=y*W;for(let x=x0;x<x0+C;x++){const v=cur[o+x];if(Math.abs(v-prev[o+x])>th.T)k++;if(ref&&Math.abs(v-ref[o+x])>th.Tr)kr++}}
+      for(let y=y0;y<y0+C;y++){const o=y*W;for(let x=x0;x<x0+C;x++){const v=cur[o+x];if(ch(v,x,y,prev,sp,th.T))k++;if(ref&&ch(v,x,y,ref,sr,th.Tr))kr++}}
       const i=cy*cols+cx;this.act[i]=k/n>th.F?1:0;aN+=this.act[i];this.ract[i]=ref&&kr/n>th.Fr?1:0;rN+=this.ract[i];
     }
     this.prev.set(cur);
     return{frac:aN/(cols*rows),rfrac:rN/(cols*rows),th};
+  },
+  // best shift (up to 4 px) and brightness change between two frames
+  align(a,b){
+    const {W,H}=this;let best={dx:0,dy:0,o:0},bv=1e18;
+    for(let dy=-4;dy<=4;dy++)for(let dx=-4;dx<=4;dx++){let sum=0,so=0,n=0;
+      for(let y=6;y<H-6;y+=4){const o=y*W,o2=(y+dy)*W;for(let x=6;x<W-6;x+=4){const d=a[o+x]-b[o2+x+dx];so+=d;sum+=Math.abs(d);n++}}
+      const off=so/n,v=sum/n-Math.abs(off)*.5+(Math.abs(dx)+Math.abs(dy))*.15;if(v<bv){bv=v;best={dx,dy,o:off}}}
+    return best;
   },
   takeRef(){this.ref=this.cur.slice()},
   resetRound(){this.ref=null;this.streak.fill(0);this.rstreak.fill(0);this.caught.fill(0);this.owner.fill(-1)}
@@ -462,17 +480,20 @@ const Demo={cv:document.createElement('canvas'),ctx:null,W:640,H:360,people:[],t
     for(let i=0;i<12;i++){const row=i%3;this.people.push({x:-.85+(Math.floor(i/3)*.57)+row*.19+rand(-.05,.05),d:.02+row*.07+rand(0,.03),sp:rand(.022,.042),col:this.COL[i],skin:this.SKIN[i%6],stp:rand(0,6),out:false,lag:0,wAt:-1,wDur:0,ph:rand(0,6)})}
   },
   onRed(grace){
-    for(const p of this.people){p.lag=rand(0,Math.min(.35,grace*.6));p.wAt=-1}
+    for(const p of this.people){p.lag=rand(0,Math.min(.35,grace*.6));p.wAt=-1;p.nod=false}
     const live=this.people.filter(p=>!p.out),k=Math.random()<.25?0:Math.random()<.6?1:2;
     for(let i=0;i<k&&live.length;i++){const p=live.splice(Math.floor(Math.random()*live.length),1)[0];p.wAt=grace+rand(.2,1.3);p.wDur=rand(.4,1.1)}
+    // a couple of players only turn or nod their head: that is not body movement, so they stay safe
+    for(let i=0;i<2&&live.length;i++)live.splice(Math.floor(Math.random()*live.length),1)[0].nod=true;
   },
   pos(p){const d=p.d,s=.5+.85*d;return{x:this.W/2+p.x*this.W*.36*(.75+.5*d),y:this.H*(.5+.42*d),s}},
   update(dt,phase,tPh){
     this.t+=dt;
     for(const p of this.people){
-      p.mv=0;if(p.out)continue;
+      p.mv=0;p.hd=0;if(p.out)continue;
       if(phase==='green'){p.d=Math.min(1,p.d+p.sp*dt);p.mv=1}
       else if(phase==='red'){if(tPh<p.lag){p.d=Math.min(1,p.d+p.sp*dt*.6);p.mv=1}else if(p.wAt>=0&&tPh>=p.wAt&&tPh<p.wAt+p.wDur)p.mv=2}
+      if(phase==='red'&&p.nod&&p.mv===0)p.hd=1;
       if(p.mv===1)p.stp+=dt*9;
     }
     if(this.touch){let best=null,bd=1e9;for(const p of this.people){if(p.out)continue;const q=this.pos(p),dd=Math.hypot(q.x-this.touch.x,q.y-60*q.s-this.touch.y);if(dd<bd){bd=dd;best=p}}if(best&&bd<90)best.mv=2}
@@ -494,22 +515,40 @@ const Demo={cv:document.createElement('canvas'),ctx:null,W:640,H:360,people:[],t
   person(p){
     const c=this.ctx,{x,y,s}=this.pos(p),t=this.t;let ox=0,arm=0;
     const sw=p.mv===1?Math.sin(p.stp)*.5:0;
-    if(p.mv===2){ox=Math.sin(t*26+p.ph)*5*s;arm=Math.sin(t*14+p.ph)*.9}
+    if(p.mv===2){ox=Math.sin(t*22+p.ph)*Math.max(16*s,13);arm=Math.sin(t*14+p.ph)*.9}
+    const hx=p.hd?Math.sin(t*15+p.ph)*4:0,hy=p.hd?Math.abs(Math.sin(t*9+p.ph))*3:0;
     c.save();c.translate(x+ox,y);c.scale(s,s);c.globalAlpha=p.out?.4:1;
     c.lineCap='round';c.strokeStyle=p.out?'#666':'#2b2b35';c.lineWidth=7;
     c.beginPath();c.moveTo(-6,-38);c.lineTo(-6+Math.sin(sw)*22,0);c.moveTo(6,-38);c.lineTo(6-Math.sin(sw)*22,0);c.stroke();
     c.strokeStyle=p.out?'#888':p.skin;c.lineWidth=6;
     c.beginPath();c.moveTo(-15,-70);c.lineTo(-24-Math.sin(sw)*10,-44+arm*-30);c.moveTo(15,-70);c.lineTo(24+Math.sin(sw)*10,-44+arm*30);c.stroke();
     c.fillStyle=p.out?'#777':p.col;c.beginPath();c.roundRect?c.roundRect(-17,-78,34,44,10):c.rect(-17,-78,34,44);c.fill();
-    c.fillStyle=p.out?'#999':p.skin;c.beginPath();c.arc(0,-92,13,0,7);c.fill();
-    c.fillStyle='#2b2b35';c.beginPath();c.arc(0,-97,13,Math.PI,0);c.fill();
+    c.fillStyle=p.out?'#999':p.skin;c.beginPath();c.arc(hx,-92+hy,13,0,7);c.fill();
+    c.fillStyle='#2b2b35';c.beginPath();c.arc(hx,-97+hy,13,Math.PI,0);c.fill();
     c.restore();
   },
-  personBoxes(){return this.people.map(p=>{const q=this.pos(p);return[(q.x-30*q.s)/this.W,(q.y-110*q.s)/this.H,(q.x+30*q.s)/this.W,(q.y+4*q.s)/this.H]})},
+  bodies(){const W=this.W,H=this.H;return this.people.map(p=>{const {x,y,s}=this.pos(p),X=u=>(x+u*s)/W,Y=v=>(y+v*s)/H;
+    return{pi:this.people.indexOf(p),out:p.out,box:[X(-30),Y(-110),X(30),Y(4)],r:9*s/H,head:[X(0),Y(-94),19*s/H],quad:[[X(-17),Y(-78)],[X(17),Y(-78)],[X(17),Y(-34)],[X(-17),Y(-34)]],
+      segs:[[X(-6),Y(-38),X(-6),Y(0)],[X(6),Y(-38),X(6),Y(0)],[X(-15),Y(-70),X(-24),Y(-44)],[X(15),Y(-70),X(24),Y(-44)]]}})},
   markOut(boxes){for(const p of this.people){if(p.out)continue;const q=this.pos(p),x0=(q.x-18*q.s)/this.W,x1=(q.x+18*q.s)/this.W,y0=(q.y-105*q.s)/this.H,y1=q.y/this.H;if(boxes.some(b=>Math.min(x1,b[2])-Math.max(x0,b[0])>(x1-x0)*.3&&Math.min(y1,b[3])-Math.max(y0,b[1])>0))p.out=true}}
 };
 
-/* ---------- person detector (only people count) ---------- */
+/* ---------- body tracker (only body movement counts) ---------- */
+// MediaPipe pose landmarks: 0-10 face, 11/12 shoulders, 13/14 elbows, 15/16 wrists, 23/24 hips, 25/26 knees, 27/28 ankles, 31/32 feet
+const BONES=[[11,12],[11,23],[12,24],[23,24],[11,13],[13,15],[12,14],[14,16],[23,25],[25,27],[24,26],[26,28],[27,31],[28,32]];
+function poseToBody(L,asp){
+  const ok=i=>L[i]&&(L[i].visibility==null||L[i].visibility>.45)&&L[i].x>-.1&&L[i].x<1.1&&L[i].y>-.1&&L[i].y<1.1;
+  if(!ok(11)||!ok(12))return null; // no shoulders, no body
+  const sw=Math.max(.02,Math.hypot((L[11].x-L[12].x)*asp,L[11].y-L[12].y)),segs=[];
+  for(const [i,j] of BONES)if(ok(i)&&ok(j))segs.push([L[i].x,L[i].y,L[j].x,L[j].y]);
+  const quad=ok(23)&&ok(24)?[11,12,24,23].map(i=>[L[i].x,L[i].y]):null;
+  let hc=ok(7)&&ok(8)?[(L[7].x+L[8].x)/2,(L[7].y+L[8].y)/2]:ok(0)?[L[0].x,L[0].y]:[(L[11].x+L[12].x)/2,(L[11].y+L[12].y)/2-sw*.75];
+  let hr=sw*.55;if(ok(0)&&ok(7))hr=Math.max(hr,Math.hypot((L[0].x-L[7].x)*asp,L[0].y-L[7].y)*1.9);if(ok(0)&&ok(8))hr=Math.max(hr,Math.hypot((L[0].x-L[8].x)*asp,L[0].y-L[8].y)*1.9);
+  let x0=1,y0=1,x1=0,y1=0;for(let i=11;i<33;i++)if(ok(i)){x0=Math.min(x0,L[i].x);x1=Math.max(x1,L[i].x);y0=Math.min(y0,L[i].y);y1=Math.max(y1,L[i].y)}
+  const r=Math.max(.012,sw*.3),px=r/asp;
+  x0=Math.min(x0,hc[0]-hr/asp)-px;x1=Math.max(x1,hc[0]+hr/asp)+px;y0=Math.min(y0,hc[1]-hr)-r*.5;y1+=r*.5;
+  return{box:[Math.max(0,x0),Math.max(0,y0),Math.min(1,x1),Math.min(1,y1)],r,segs,quad,head:[hc[0],hc[1],hr]};
+}
 const P={det:null,state:'off',hist:[],latest:[],last:0,
   async load(){
     if(this.state==='ready'||this.state==='loading')return;
@@ -518,30 +557,52 @@ const P={det:null,state:'off',hist:[],latest:[],last:0,
     try{
       const TV='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21';
       const mod=await import(TV+'/vision_bundle.mjs'),files=await mod.FilesetResolver.forVisionTasks(TV+'/wasm');
-      const opts=d=>({baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite',delegate:d},runningMode:'VIDEO',scoreThreshold:.22,maxResults:40,categoryAllowlist:['person']});
-      try{this.det=await mod.ObjectDetector.createFromOptions(files,opts('GPU'))}catch(e){this.det=await mod.ObjectDetector.createFromOptions(files,opts('CPU'))}
+      const opts=d=>({baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',delegate:d},runningMode:'VIDEO',numPoses:12,minPoseDetectionConfidence:.35,minPosePresenceConfidence:.35,minTrackingConfidence:.35});
+      try{this.det=await mod.PoseLandmarker.createFromOptions(files,opts('GPU'))}catch(e){this.det=await mod.PoseLandmarker.createFromOptions(files,opts('CPU'))}
       this.state='ready';
     }catch(e){this.state='fail'}
     pplNote();
   },
-  // detects people a few times a second; keeps boxes for 2.5 s so a missed frame does not hide anyone
+  // finds bodies a few times a second; keeps them 1.5 s so a missed frame does not hide anyone
   run(el,w,h,now){
-    if(this.state!=='ready'||now-this.last<230)return;this.last=now;let list=[];
+    if(this.state!=='ready'||now-this.last<200)return;this.last=now;let poses=[];
     try{
-      if(typeof window.LMLH_PERSONS==='function')list=window.LMLH_PERSONS();
-      else{const r=this.det.detectForVideo(el,now);for(const d of r.detections||[]){const b=d.boundingBox;if(b)list.push([b.originX/w,b.originY/h,(b.originX+b.width)/w,(b.originY+b.height)/h])}}
+      if(typeof window.LMLH_PERSONS==='function')poses=window.LMLH_PERSONS();
+      else poses=this.det.detectForVideo(el,now).landmarks||[];
     }catch(e){return}
-    this.latest=list;for(const b of list)this.hist.push({t:now,b});this.hist=this.hist.filter(x=>now-x.t<2500);
+    const list=[];for(const L of poses){const b=poseToBody(L,w/h);if(b)list.push(b)}
+    this.latest=list;for(const b of list)this.hist.push({t:now,b});this.hist=this.hist.filter(x=>now-x.t<1500);
   },
   reset(){this.hist=[];this.latest=[];this.last=0}
 };
 const humanOnly=()=>S.human==='1'&&(mode==='demo'||P.state==='ready');
-function personList(now){return mode==='demo'?Demo.personBoxes():P.hist.map(x=>x.b)}
+const bodyList=()=>mode==='demo'?Demo.bodies():P.hist.map(x=>x.b);
+const nowBodies=()=>mode==='demo'?Demo.bodies():P.latest;
+// cells on each body's torso, arms or legs; the head and face are left out
+function bodyMasks(bs){
+  const {cols,rows}=Det,asp=cols/rows,heads=bs.map(b=>b.head),out=[];
+  const dSeg=(px,py,s)=>{const ax=s[0]*asp,ay=s[1],bx=s[2]*asp,by=s[3],dx=bx-ax,dy=by-ay,l=dx*dx+dy*dy;let t=l?((px-ax)*dx+(py-ay)*dy)/l:0;t=Math.max(0,Math.min(1,t));return Math.hypot(px-ax-t*dx,py-ay-t*dy)};
+  const inQ=(x,y,q)=>{let c=false;for(let i=0,j=3;i<4;j=i++){const [xi,yi]=q[i],[xj,yj]=q[j];if((yi>y)!==(yj>y)&&x<(xj-xi)*(y-yi)/(yj-yi)+xi)c=!c}return c};
+  for(const b of bs){
+    const m=new Uint8Array(cols*rows);
+    const c0=Math.max(0,Math.floor(b.box[0]*cols)),c1=Math.min(cols-1,Math.floor(b.box[2]*cols)),r0=Math.max(0,Math.floor(b.box[1]*rows)),r1=Math.min(rows-1,Math.floor(b.box[3]*rows));
+    for(let y=r0;y<=r1;y++)for(let x=c0;x<=c1;x++){
+      const nx=(x+.5)/cols,ny=(y+.5)/rows,px=nx*asp;
+      let on=b.quad&&inQ(nx,ny,b.quad);if(!on)for(const sg of b.segs)if(dSeg(px,ny,sg)<b.r){on=true;break}
+      if(!on&&b.quad)for(let k=0;k<4;k++){const q=b.quad[k],q2=b.quad[(k+1)%4];if(dSeg(px,ny,[q[0],q[1],q2[0],q2[1]])<b.r){on=true;break}}
+      if(on)m[y*cols+x]=1}
+    // one cell of margin: a moving body shows up on its edges
+    const g=m.slice();for(let y=Math.max(0,r0-1);y<=Math.min(rows-1,r1+1);y++)for(let x=Math.max(0,c0-1);x<=Math.min(cols-1,c1+1);x++){if(g[y*cols+x])continue;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const X=x+dx,Y=y+dy;if(X>=0&&Y>=0&&X<cols&&Y<rows&&g[Y*cols+X])m[y*cols+x]=1}}
+    // no head or face of anyone counts
+    const hc=.75/rows; // a cell that touches a head at all is left out
+    for(let y=r0;y<=r1;y++)for(let x=c0;x<=c1;x++){const i=y*cols+x;if(!m[i])continue;const px=(x+.5)/cols*asp,py=(y+.5)/rows;for(const h of heads)if(Math.hypot(px-h[0]*asp,py-h[1])<h[2]+hc){m[i]=0;break}}
+    out.push(m);
+  }
+  return out;
+}
 function personMask(){
   const {cols,rows}=Det,m=new Uint8Array(cols*rows);if(!humanOnly())return m.fill(1);
-  for(const b of personList(performance.now())){const ex=(b[2]-b[0])*.12,ey=(b[3]-b[1])*.06;
-    const c0=Math.max(0,Math.floor((b[0]-ex)*cols)),c1=Math.min(cols-1,Math.floor((b[2]+ex)*cols)),r0=Math.max(0,Math.floor((b[1]-ey)*rows)),r1=Math.min(rows-1,Math.floor((b[3]+ey)*rows));
-    for(let y=r0;y<=r1;y++)for(let x=c0;x<=c1;x++)m[y*cols+x]=1}
+  for(const b of bodyMasks(bodyList()))for(let i=0;i<m.length;i++)if(b[i])m[i]=1;
   return m;
 }
 // swap a catch's motion boxes for the boxes of the people they fall on
@@ -550,17 +611,17 @@ function toPeople(boxes){
   const iou=(a,b)=>{const iw=Math.min(a[2],b[2])-Math.max(a[0],b[0]),ih=Math.min(a[3],b[3])-Math.max(a[1],b[1]);if(iw<=0||ih<=0)return 0;const i=iw*ih;return i/((a[2]-a[0])*(a[3]-a[1])+(b[2]-b[0])*(b[3]-b[1])-i)};
   const cover=(b,q)=>{const iw=Math.min(b[2],q[2])-Math.max(b[0],q[0]),ih=Math.min(b[3],q[3])-Math.max(b[1],q[1]);return iw<=0||ih<=0?0:iw*ih/Math.min((b[2]-b[0])*(b[3]-b[1]),(q[2]-q[0])*(q[3]-q[1]))};
   const best=(b,list)=>{let bq=null,bv=0;for(const q of list){const v=cover(b,q);if(v>bv){bv=v;bq=q}}return bq};
-  const now=mode==='demo'?Demo.personBoxes():P.latest,old=mode==='demo'?[]:P.hist.map(x=>x.b),out=[];
+  const now=nowBodies().map(x=>x.box),old=mode==='demo'?[]:P.hist.map(x=>x.b.box),out=[];
   for(const b of boxes){const nb=best(b,now)||best(b,old)||b;if(!out.some(o=>iou(o,nb)>.6))out.push(nb.slice())}
   return out;
 }
 function pplNote(){
   const c=$('#pplChip');if(!c)return;
   if(S.human!=='1'){c.textContent='';c.style.display='none';return}c.style.display='';
-  if(mode==='demo'){c.textContent='Manusia sahaja';return}
-  c.textContent=P.state==='ready'?'Orang dikesan: '+P.latest.length:P.state==='loading'?'Memuat pengesan manusia…':P.state==='fail'?'Pengesan manusia gagal':'';
+  if(mode==='demo'){c.textContent='Badan sahaja';return}
+  c.textContent=P.state==='ready'?'Orang dikesan: '+P.latest.length:P.state==='loading'?'Memuat pengesan badan…':P.state==='fail'?'Pengesan badan gagal':'';
   if(G.phase==='aim')$('#bGo').disabled=P.state==='loading';
-  if(P.state==='fail'&&G.phase==='aim')hint('Pengesan manusia tidak dapat dimuat, jadi semua pergerakan akan dikira. Semak sambungan internet, kemudian keluar dan masuk semula.');
+  if(P.state==='fail'&&G.phase==='aim')hint('Pengesan badan tidak dapat dimuat, jadi semua pergerakan akan dikira. Semak sambungan internet, kemudian keluar dan masuk semula.');
 }
 
 /* ---------- camera ---------- */
@@ -668,11 +729,12 @@ function watch(r){
     if(caught[i])continue;
     streak[i]=act[i]?Math.min(255,streak[i]+1):0;
     rstreak[i]=slow&&ract[i]?Math.min(255,rstreak[i]+1):0;
-    if((streak[i]>=2||rstreak[i]>=3)&&pm[i])cand[i]=1;
+    if((streak[i]>=r.th.st||rstreak[i]>=r.th.rst)&&pm[i])cand[i]=1;
   }
+  if(humanOnly()){watchBodies(cand,now);return}
   const owner=Det.owner;let any=false;
   for(const cs of comps(cand,cols,rows)){
-    if(cs.length<r.th.minBlob&&!cs.some(j=>streak[j]>=4||rstreak[j]>=3))continue;
+    if(cs.length<r.th.minBlob&&!cs.some(j=>streak[j]>=r.th.st+2||rstreak[j]>=r.th.rst+1))continue;
     // cells next to someone already caught belong to that same catch
     let ev=null;
     for(const j of cs){const cx=j%cols,cy=(j/cols)|0;for(let dy=-1;dy<=1&&!ev;dy++)for(let dx=-1;dx<=1&&!ev;dx++){const x=cx+dx,y=cy+dy;if(x<0||y<0||x>=cols||y>=rows)continue;const o=owner[y*cols+x];if(o>=0)ev=G.events[o]}if(ev)break}
@@ -683,6 +745,32 @@ function watch(r){
   }
   if(!any)return;
   for(const ev of G.events)if(ev.dirty){ev.dirty=false;const m=new Uint8Array(M);for(const j of ev.cells)m[j]=1;ev.boxes=toPeople(mergeBoxes(comps(m,cols,rows).map(cs=>cellBox(cs,cols,rows)),1.2/cols,2.2/rows))}
+  if(now-G.lastCatch>350){A.hit();stamp();shake();G.lastCatch=now}
+  $('#outChip').textContent='Tertangkap '+(G.outN+G.events.reduce((a,e)=>a+e.boxes.length,0));
+}
+// each body is judged on its own: enough of its own torso, arms or legs must move
+function watchBodies(cand,now){
+  const bs=nowBodies();if(!bs.length)return;
+  const ms=bodyMasks(bs),M=cand.length,cnt=new Uint8Array(M);
+  for(const m of ms)for(let i=0;i<M;i++)if(m[i])cnt[i]++;
+  const asp=Det.cols/Det.rows;let any=false;
+  // each patch of movement belongs to the body that holds most of it, so one person's swinging arm does not get a neighbour caught
+  const mvB=new Float32Array(bs.length);
+  for(const cs of comps(cand,Det.cols,Det.rows)){const t=new Float32Array(bs.length);let top=0;
+    for(const j of cs)if(cnt[j]===1)for(let k=0;k<ms.length;k++)if(ms[k][j]){t[k]++;break}
+    for(let k=0;k<t.length;k++)top=Math.max(top,t[k]);
+    for(let k=0;k<t.length;k++)if(t[k]>=2&&t[k]>=top*.5)mvB[k]+=t[k]}
+  bs.forEach((b,bi)=>{
+    if(b.out)return;
+    // already caught this light?
+    if(G.events.some(e=>e.head&&Math.hypot((e.head[0]-b.head[0])*asp,e.head[1]-b.head[1])<Math.max(e.head[2],b.head[2])*1.3))return;
+    let size=0,mv=0;const m=ms[bi];
+    for(let i=0;i<M;i++)if(m[i]&&cnt[i]===1)size++;  // cells shared by two people are left out
+    mv=mvB[bi];
+    if(!size||mv<Math.max(3,Math.round(size*.06)))return;
+    G.events.push({t:now,snap:snapshot(),boxes:[b.box.slice()],head:b.head.slice(),pi:b.pi});any=true;
+  });
+  if(!any)return;
   if(now-G.lastCatch>350){A.hit();stamp();shake();G.lastCatch=now}
   $('#outChip').textContent='Tertangkap '+(G.outN+G.events.reduce((a,e)=>a+e.boxes.length,0));
 }
@@ -713,7 +801,9 @@ function drawLive(now){
     const pm=personMask();
     for(let i=0;i<cols*rows;i++)if(Det.act[i]&&pm[i]){let x=i%cols;if(src.mirror)x=cols-1-x;lc.fillRect(r.x+x*cw,r.y+((i/cols)|0)*ch,cw,ch)}
   }
-  if(humanOnly()&&(G.phase==='aim'||G.phase==='green'||G.phase==='count')){lc.strokeStyle='rgba(69,255,138,.8)';lc.lineWidth=2*dpr;lc.setLineDash([6*dpr,5*dpr]);for(const b of (mode==='demo'?Demo.personBoxes():P.latest)){const q=bRect(b,r,src.mirror);lc.strokeRect(q.x,q.y,q.w,q.h)}lc.setLineDash([])}
+  if(humanOnly()&&(G.phase==='aim'||G.phase==='green'||G.phase==='count')){lc.strokeStyle='rgba(69,255,138,.8)';lc.lineWidth=2*dpr;lc.setLineDash([6*dpr,5*dpr]);for(const b of nowBodies()){const q=bRect(b.box,r,src.mirror);lc.strokeRect(q.x,q.y,q.w,q.h)}lc.setLineDash([]);
+    lc.lineWidth=3*dpr;lc.lineCap='round';lc.strokeStyle='rgba(69,255,138,.55)';const pt=(x,y)=>[r.x+(src.mirror?1-x:x)*r.w,r.y+y*r.h];
+    for(const b of nowBodies()){lc.beginPath();for(const sg of b.segs){const a=pt(sg[0],sg[1]),c=pt(sg[2],sg[3]);lc.moveTo(a[0],a[1]);lc.lineTo(c[0],c[1])}lc.stroke()}}
   if(G.phase==='aim'){lc.strokeStyle='rgba(255,255,255,.35)';lc.lineWidth=dpr;lc.beginPath();for(let k=1;k<3;k++){lc.moveTo(r.x+r.w*k/3,r.y);lc.lineTo(r.x+r.w*k/3,r.y+r.h);lc.moveTo(r.x,r.y+r.h*k/3);lc.lineTo(r.x+r.w,r.y+r.h*k/3)}lc.stroke()}
   if(G.phase==='red'||G.phase==='review'){let k=1;for(const e of G.events){drawBoxes(lc,e.boxes,r,src.mirror,3*dpr,k);k+=e.boxes.length}}
   if(G.phase==='red'&&(now-G.t0)/1000>=G.grace){const y=r.y+((now/1400)%1)*r.h,gr=lc.createLinearGradient(0,y-40*dpr,0,y);gr.addColorStop(0,'rgba(255,43,54,0)');gr.addColorStop(1,'rgba(255,43,54,.45)');lc.fillStyle=gr;lc.fillRect(r.x,y-40*dpr,r.w,40*dpr);lc.fillStyle='rgba(255,90,90,.9)';lc.fillRect(r.x,y-2*dpr,r.w,2*dpr)}
@@ -722,8 +812,26 @@ function drawLive(now){
 
 /* ---------- review ---------- */
 const rvImg=$('#rvImg'),rc=rvImg.getContext('2d');
+// a square picture of a caught person's face, cut from the moment they moved
+function faceCanvas(e,px){
+  const sn=e.snap,c=document.createElement('canvas');c.width=c.height=px;const x=c.getContext('2d');
+  const sz=Math.max(40,e.head[2]*sn.height*2.3),cx=e.head[0]*sn.width,cy=e.head[1]*sn.height+sz*.04;
+  x.fillStyle='#000';x.fillRect(0,0,px,px);
+  if(src&&src.mirror){x.translate(px,0);x.scale(-1,1)}
+  x.drawImage(sn,cx-sz/2,cy-sz/2,sz,sz,0,0,px,px);return c;
+}
 function openReview(){
   const ev=G.events,n=ev.reduce((a,e)=>a+e.boxes.length,0);
+  if(ev.length&&ev.every(e=>e.head)){
+    $('#review').classList.add('faces');$('#rvTitle').textContent='Tertangkap bergerak!';
+    $('#rvText').textContent=(n===1?'Orang ini':'Mereka ini')+' bergerak semasa lampu merah dan terkeluar.';
+    const f=$('#faces');f.innerHTML='';
+    ev.forEach((e,i)=>{const fg=document.createElement('figure'),cap=document.createElement('figcaption');cap.textContent=String(i+1);fg.append(faceCanvas(e,240),cap);f.append(fg)});
+    $('#thumbs').style.display='none';$('#review').classList.add('on');setTimeout(()=>$('#bNext').focus(),50);
+    if(mode==='demo')for(const e of ev){const p=Demo.people[e.pi];if(p)p.out=true}
+    return;
+  }
+  $('#review').classList.remove('faces');
   $('#rvTitle').textContent='Tertangkap bergerak!';
   $('#rvText').textContent=(n===1?'1 kawasan bergerak semasa lampu merah.':n+' kawasan bergerak semasa lampu merah.')+' Tunjuk siapa dalam kotak merah: mereka terkeluar.'+(ev.length>1?' Tekan gambar kecil untuk lihat setiap tangkapan.':'');
   const th=$('#thumbs');th.innerHTML='';let k=1;
@@ -740,6 +848,7 @@ function pick(i){G.sel=i;const e=G.events[i];if(!e)return;
   requestAnimationFrame(()=>{const dpr=sizeCanvas(rvImg),r={x:0,y:0,w:rvImg.width,h:rvImg.height};drawImg(rc,e.snap,r,src.mirror);drawBoxes(rc,e.boxes,r,src.mirror,4*dpr,e.start)})}
 function closeOv(){$('#review').classList.remove('on');$('#win').classList.remove('on');$('#safe').style.display='none'}
 function winner(){
+  if(G.phase==='red')G.outN+=G.events.reduce((a,e)=>a+e.boxes.length,0);
   A.stopMusic();A.tension(false);confetti();closeOv();G.phase='win';G.end=Infinity;body.className='ph-aim';
   $('#winText').textContent='Permainan tamat selepas '+G.round+' pusingan. '+G.outN+' kali pemain tertangkap bergerak.';
   $('#win').classList.add('on');A.fanfare();A.say('Tahniah!');
